@@ -6,6 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.AbstractGui;
 import net.minecraft.command.Commands;
 import net.minecraft.entity.player.ServerPlayerEntity;
+import net.minecraft.item.Item;
 import net.minecraft.nbt.CompoundNBT;
 import net.minecraft.network.PacketBuffer;
 import net.minecraft.util.ResourceLocation;
@@ -14,11 +15,15 @@ import net.minecraftforge.client.event.RenderGameOverlayEvent;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.RegistryObject;
 import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 import net.minecraftforge.fml.network.NetworkEvent;
 import net.minecraftforge.fml.network.NetworkRegistry;
 import net.minecraftforge.fml.network.PacketDistributor;
 import net.minecraftforge.fml.network.simple.SimpleChannel;
+import net.minecraftforge.registries.DeferredRegister;
+import net.minecraftforge.registries.ForgeRegistries;
 
 import java.util.function.Supplier;
 
@@ -28,11 +33,14 @@ public class ExampleMod {
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation("examplemod", "main"), () -> "1", "1"::equals, "1"::equals);
 
+    public static final DeferredRegister<Item> ITEMS = DeferredRegister.create(ForgeRegistries.ITEMS, "examplemod");
+    public static final RegistryObject<Item> SANDEVISTAN = ITEMS.register("sandevistan", SandevistanItem::new);
+
     public ExampleMod() {
+        ITEMS.register(FMLJavaModLoadingContext.get().getModEventBus());
         CHANNEL.registerMessage(0, SyncPacket.class, SyncPacket::encode, SyncPacket::decode, SyncPacket::handle);
     }
 
-    // ---------- Человечность (сервер) ----------
     public static int getHumanity(ServerPlayerEntity p) {
         CompoundNBT d = p.getPersistentData();
         return d.contains("cp_humanity") ? d.getInt("cp_humanity") : 100;
@@ -44,7 +52,6 @@ public class ExampleMod {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), new SyncPacket(v));
     }
 
-    // ---------- Пакет синхронизации ----------
     public static class SyncPacket {
         public final int value;
 
@@ -70,7 +77,6 @@ public class ExampleMod {
         public static int humanity = 100;
     }
 
-    // ---------- События сервера ----------
     @Mod.EventBusSubscriber(modid = "examplemod")
     public static class ServerEvents {
         @SubscribeEvent
@@ -94,7 +100,6 @@ public class ExampleMod {
         }
     }
 
-    // ---------- Отрисовка шкалы (клиент) ----------
     @Mod.EventBusSubscriber(modid = "examplemod", value = Dist.CLIENT)
     public static class ClientEvents {
         @SubscribeEvent
