@@ -1,8 +1,3 @@
-
-Анатолий Цветков <5141samyra@gmail.com>
-01:09 (0 минут назад)
-кому: мне
-
 package com.example.examplemod;
 
 import com.mojang.blaze3d.matrix.MatrixStack;
