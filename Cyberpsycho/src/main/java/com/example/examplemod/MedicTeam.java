@@ -41,6 +41,12 @@ public class MedicTeam {
     static final int PSYCHO_COOLDOWN = 3600;
     static final Random R = new Random();
 
+    // Тарифы жетона: Базовый, Премиум, Платина
+    public static final String[] TIER_NAME = {"Базовый", "Премиум", "Платина"};
+    public static final int[] PRICE = {3, 14, 40};
+    public static final int[] WAIT = {800, 400, 60};   // тики до посадки
+    public static final int[] CREW = {2, 3, 4};
+
     public static final EntityType<MedicEntity> MEDIC =
             EntityType.Builder.<MedicEntity>of(MedicEntity::new, EntityClassification.MONSTER)
                     .sized(0.6F, 1.95F).build("examplemod:medic");
@@ -50,7 +56,7 @@ public class MedicTeam {
     static class Drop {
         ServerWorld world;
         double x, y, z;
-        int ticks;
+        int ticks, total;
         UUID player;
         int mode, count;
     }
@@ -74,22 +80,37 @@ public class MedicTeam {
         p.sendMessage(new StringTextComponent("\u00a7e[Мед-Бригада] \u00a7f" + text), p.getUUID());
     }
 
-    public static String charge(ServerPlayerEntity p, boolean humanityFallback) {
-        int need = 3, have = 0;
+    public static int countEmeralds(ServerPlayerEntity p) {
+        int have = 0;
         for (int i = 0; i < p.inventory.getContainerSize(); i++) {
             ItemStack s = p.inventory.getItem(i);
             if (s.getItem() == Items.EMERALD) have += s.getCount();
         }
-        if (have >= need) {
-            int left = need;
-            for (int i = 0; i < p.inventory.getContainerSize() && left > 0; i++) {
-                ItemStack s = p.inventory.getItem(i);
-                if (s.getItem() == Items.EMERALD) {
-                    int t = Math.min(left, s.getCount());
-                    s.shrink(t);
-                    left -= t;
-                }
+        return have;
+    }
+
+    public static void takeEmeralds(ServerPlayerEntity p, int n) {
+        int left = n;
+        for (int i = 0; i < p.inventory.getContainerSize() && left > 0; i++) {
+            ItemStack s = p.inventory.getItem(i);
+            if (s.getItem() == Items.EMERALD) {
+                int t = Math.min(left, s.getCount());
+                s.shrink(t);
+                left -= t;
             }
+        }
+    }
+
+    public static String charge(ServerPlayerEntity p, boolean humanityFallback) {
+        if (humanityFallback) {
+            CompoundNBT d = p.getPersistentData();
+            if (p.level.getGameTime() < d.getLong("cp_med_prepaid")) {
+                d.putLong("cp_med_prepaid", 0L);
+                return "оплачено вашим тарифом.";
+            }
+        }
+        if (countEmeralds(p) >= 3) {
+            takeEmeralds(p, 3);
             return "3 изумруда.";
         }
         if (humanityFallback) {
@@ -99,7 +120,7 @@ public class MedicTeam {
         return "изумрудов нет, долг записан на ваш счёт.";
     }
 
-    // Изымает один случайный имплант. Возвращает название или null, если изымать нечего.
+    // Изымает один случайный имплант и запоминает его для склада клиники.
     static String confiscate(ServerPlayerEntity p) {
         List<Integer> options = new ArrayList<>();
         if (p.getPersistentData().getBoolean("cp_helper")) options.add(0);
@@ -114,12 +135,19 @@ public class MedicTeam {
         if (options.isEmpty()) return null;
 
         int pick = options.get(R.nextInt(options.size()));
+        ItemStack taken;
+        String name;
         if (pick == 0) {
             p.getPersistentData().putBoolean("cp_helper", false);
-            return "имплант «Помощник»";
+            taken = new ItemStack(HelperImplant.ITEM);
+            name = "имплант «Помощник»";
+        } else {
+            taken = p.inventory.getItem(sandeSlot).copy();
+            p.inventory.setItem(sandeSlot, ItemStack.EMPTY);
+            name = "Сандевистан";
         }
-        p.inventory.setItem(sandeSlot, ItemStack.EMPTY);
-        return "Сандевистан";
+        p.getPersistentData().put("cp_conf", taken.save(new CompoundNBT()));
+        return name;
     }
 
     static boolean active(UUID id) {
@@ -159,6 +187,10 @@ public class MedicTeam {
 
     // ---------- Вызов бригады ----------
     public static void call(ServerPlayerEntity p, int mode) {
+        call(p, mode, mode == 0 ? RESCUE_TICKS : PSYCHO_TICKS, 2 + R.nextInt(2));
+    }
+
+    public static void call(ServerPlayerEntity p, int mode, int ticks, int count) {
         ServerWorld w = (ServerWorld) p.level;
         double[] spot = findSpot(w, p);
         Drop d = new Drop();
@@ -168,16 +200,17 @@ public class MedicTeam {
         d.z = spot[2];
         d.mode = mode;
         d.player = p.getUUID();
-        d.ticks = mode == 0 ? RESCUE_TICKS : PSYCHO_TICKS;
-        d.count = mode == 0 ? 2 + R.nextInt(2) : 2 + R.nextInt(2);
+        d.ticks = ticks;
+        d.total = ticks;
+        d.count = count;
         DROPS.add(d);
 
         String where = "X " + (int) d.x + ", Y " + (int) d.y + ", Z " + (int) d.z;
         if (mode == 0) {
-            say(p, "Вызов принят. Посадка через " + (d.ticks / 20) + " сек. Место отмечено красным столбом: "
+            say(p, "Вызов принят. Посадка через " + (ticks / 20) + " сек. Место отмечено красным столбом: "
                     + where + ". Продержитесь.");
         } else {
-            say(p, "Обнаружен киберпсихоз. Бригада усмирения вылетела. Посадка через " + (d.ticks / 20)
+            say(p, "Обнаружен киберпсихоз. Бригада усмирения вылетела. Посадка через " + (ticks / 20)
                     + " сек: " + where + ".");
         }
     }
@@ -195,13 +228,14 @@ public class MedicTeam {
                 part(w, p, red, d.x + Math.cos(a) * 3, d.y + 0.2, d.z + Math.sin(a) * 3, 1, 0, 0, 0, 0);
             }
         }
+
         if (d.ticks <= 60) {
             double sy = d.y + d.ticks * 0.8;
             part(w, p, ParticleTypes.END_ROD, d.x, sy, d.z, 6, 0.5, 0.3, 0.5, 0.02);
             part(w, p, ParticleTypes.FLAME, d.x, sy - 1, d.z, 4, 0.3, 0.5, 0.3, 0.05);
             part(w, p, ParticleTypes.LARGE_SMOKE, d.x, sy - 2, d.z, 3, 0.3, 0.8, 0.3, 0.02);
         }
-        if (d.ticks == 60) {
+        if (d.ticks == Math.min(60, d.total - 1)) {
             w.playSound(null, d.x, d.y, d.z, SoundEvents.FIREWORK_ROCKET_LAUNCH,
                     SoundCategory.HOSTILE, 4.0F, 0.6F);
         }
@@ -284,6 +318,10 @@ public class MedicTeam {
             } else if (s == 50) {
                 ExampleMod.setHumanity(p, 30);
                 say(p, "Подавитель введён. Человечность стабилизирована.");
+            } else if (s == 40) {
+                say(p, "Транспортировка пациента в клинику. Не сопротивляйтесь.");
+            } else if (s == 15) {
+                Clinic.send(p);
             }
         }
 
@@ -314,6 +352,10 @@ public class MedicTeam {
                     }))
                     .then(Commands.literal("psycho").executes(ctx -> {
                         call(ctx.getSource().getPlayerOrException(), 1);
+                        return 1;
+                    }))
+                    .then(Commands.literal("clinic").executes(ctx -> {
+                        Clinic.send(ctx.getSource().getPlayerOrException());
                         return 1;
                     })));
         }
