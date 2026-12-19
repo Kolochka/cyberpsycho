@@ -1,4 +1,6 @@
 {
   "item.examplemod.sandevistan": "Сандевистан",
-  "item.examplemod.helper": "Имплант Помощник"
+  "item.examplemod.helper": "Имплант Помощник",
+  "item.examplemod.medic_card": "Жетон Мед-Бригады",
+  "entity.examplemod.medic": "Мед-Бригада"
 }
