@@ -162,7 +162,7 @@ public class MedicEntity extends CreatureEntity {
             return;
         }
         if (ExampleMod.getHumanity(p) > 0) {
-            bye(p, "Сигнал стабилизирован. Процедура завершена. Бригада уходит.");
+            if (dist < 40.0D) bye(p, "Сигнал стабилизирован. Процедура завершена. Бригада уходит.");
             startLeaving(40);
             return;
         }
