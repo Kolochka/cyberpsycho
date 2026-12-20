@@ -8,6 +8,7 @@ import net.minecraft.entity.ai.attributes.Attributes;
 import net.minecraft.entity.ai.goal.SwimGoal;
 import net.minecraft.entity.monster.MonsterEntity;
 import net.minecraft.entity.player.ServerPlayerEntity;
+import net.minecraft.inventory.EquipmentSlotType;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.nbt.CompoundNBT;
@@ -18,6 +19,7 @@ import net.minecraft.util.DamageSource;
 import net.minecraft.util.Hand;
 import net.minecraft.util.SoundEvent;
 import net.minecraft.util.SoundEvents;
+import net.minecraft.util.text.StringTextComponent;
 import net.minecraft.world.World;
 import net.minecraft.world.server.ServerWorld;
 
@@ -25,11 +27,23 @@ import java.util.UUID;
 
 public class MedicEntity extends CreatureEntity {
 
-    public int mode = 0; // 0 = спасение, 1 = усмирение
+    public int mode = 0; // 0 = спасение, 1 = усмирение, 2 = охрана клиники
     public boolean healer = false;
+    public boolean lead = false;
     public UUID targetId = null;
     private int leaveTimer = -1;
     private int shockCooldown = 0;
+
+    // охрана
+    private int homeX, homeZ;
+    private int alert = 0;
+    private UUID alertTarget = null;
+    private boolean chasing = false;
+    private int sayCd = 0, attackCd = 0, patrolCd = 0;
+
+    private static final int[][] WAYPOINTS = {
+            {3, 10}, {8, 10}, {14, 10}, {4, 4}, {12, 4}, {4, 16}, {11, 16}
+    };
 
     private static final String[] SHOUTS = {
             "ГРАЖДАНИН! НЕ ДВИГАЙТЕСЬ!",
@@ -37,6 +51,83 @@ public class MedicEntity extends CreatureEntity {
             "Руки на виду! Мы здесь, чтобы помочь.",
             "НЕ ДВИГАЙТЕСЬ, иначе мы применим шокер.",
             "Это для вашей же безопасности."
+    };
+
+    // ---------- реплики охраны ----------
+    private static final String[] IDLE = {
+            "Всё тихо. Как всегда.",
+            "Опять кофе закончился...",
+            "Пациент из седьмой палаты опять буянит.",
+            "Ещё двенадцать часов до конца смены.",
+            "Говорят, наверху уже неделю дожди.",
+            "Эндер-Корп платит вовремя, и на том спасибо.",
+            "Не люблю ночные смены в подвале.",
+            "Слышал? Вчера один пациент ушёл через вентиляцию."
+    };
+    private static final String[] L_IDLE = {
+            "Я начальник смены, и пока я здесь, никто не уйдёт.",
+            "Карточку доступа я никому не отдам. Она всегда у меня на поясе.",
+            "Если ключ потеряется, с меня спросят вдвойне.",
+            "Обход! Всем держать посты!",
+            "Дверь в конце коридора открывается только моей картой."
+    };
+    private static final String[] SPOT = {
+            "СТОЯТЬ! Пациент вышел из палаты!",
+            "Эй! Ты не должен здесь быть!",
+            "Тревога! Пациент на свободе!",
+            "Вернитесь в палату, это для вашего же блага!",
+            "Стоять, киборг!"
+    };
+    private static final String[] L_SPOT = {
+            "Пациент на свободе! Все ко мне!",
+            "Ты не уйдёшь. Ключ-карта у меня, а без неё дверь не откроется.",
+            "Стоять! Я за тебя отвечаю головой!"
+    };
+    private static final String[] CHASE = {
+            "Не убежишь!",
+            "Вернись, пока не стало хуже!",
+            "Мы просто хотим помочь!",
+            "Корпорация уже выставила счёт за твоё лечение!"
+    };
+    private static final String[] L_CHASE = {
+            "Вернись в палату, пока я добрый!",
+            "Ты мне премию не испортишь!"
+    };
+    private static final String[] HIT = {
+            "Получи!",
+            "Это за мои нервы!",
+            "Дисциплина это здоровье."
+    };
+    private static final String[] L_HIT = {
+            "Дисциплина!",
+            "Получи за нарушение режима!"
+    };
+    private static final String[] LOST = {
+            "Куда он делся...",
+            "Ушёл. Всем вернуться на посты.",
+            "Показалось? Ладно, продолжаем обход."
+    };
+    private static final String[] L_LOST = {
+            "Он где-то здесь. Прочесать крыло!",
+            "Потеряли... Ладно, возвращаемся к обходу."
+    };
+    private static final String[] HURT = {
+            "Ай! Он вооружён!",
+            "Нападение на персонал! Это нарушение контракта!",
+            "Больно же!"
+    };
+    private static final String[] L_HURT = {
+            "Нападение на старшего! Тревога!",
+            "Ты пожалеешь об этом, пациент!"
+    };
+    private static final String[] DEATH = {
+            "Передайте жене... что я не вернусь с обеда...",
+            "Чёрт... опять больничный не оплатят.",
+            "Корпорация... выплатит... компенсацию..."
+    };
+    private static final String[] L_DEATH = {
+            "Ключ... на поясе... да подавись им!",
+            "Карта... возьми... только не говори начальству..."
     };
 
     public MedicEntity(EntityType<? extends MedicEntity> type, World world) {
@@ -63,6 +154,18 @@ public class MedicEntity extends CreatureEntity {
         this.healer = healer;
     }
 
+    public void initGuard(int hx, int hz, boolean lead) {
+        this.mode = 2;
+        this.homeX = hx;
+        this.homeZ = hz;
+        this.lead = lead;
+        this.getAttribute(Attributes.MAX_HEALTH).setBaseValue(lead ? 44.0D : 30.0D);
+        this.setHealth(this.getMaxHealth());
+        this.setItemSlot(EquipmentSlotType.MAINHAND,
+                new ItemStack(lead ? Items.DIAMOND_SWORD : Items.IRON_SWORD));
+        this.setDropChance(EquipmentSlotType.MAINHAND, 0.0F);
+    }
+
     @Override
     public boolean removeWhenFarAway(double dist) {
         return false;
@@ -72,6 +175,11 @@ public class MedicEntity extends CreatureEntity {
     public void tick() {
         super.tick();
         if (this.level.isClientSide) return;
+
+        if (mode == 2) {
+            guardTick();
+            return;
+        }
 
         if (leaveTimer >= 0) {
             leaveTimer--;
@@ -89,6 +197,131 @@ public class MedicEntity extends CreatureEntity {
         double dist = this.distanceTo(p);
         if (mode == 0) rescueTick(p, dist);
         else pacifyTick(p, dist);
+    }
+
+    // ---------- Охрана клиники ----------
+    public void alert(UUID id) {
+        this.alert = 400;
+        this.alertTarget = id;
+        this.chasing = true;
+    }
+
+    private void alertAll(UUID id) {
+        for (MedicEntity m : this.level.getEntitiesOfClass(MedicEntity.class, this.getBoundingBox().inflate(30.0D))) {
+            if (m.mode == 2) m.alert(id);
+        }
+    }
+
+    private void guardTick() {
+        if (sayCd > 0) sayCd--;
+        if (attackCd > 0) attackCd--;
+        if (patrolCd > 0) patrolCd--;
+        if (alert > 0) alert--;
+
+        ServerPlayerEntity seen = findVisiblePlayer();
+        ServerPlayerEntity target = seen;
+        if (target == null && alert > 0 && alertTarget != null) {
+            target = ((ServerWorld) this.level).getServer().getPlayerList().getPlayer(alertTarget);
+            if (target != null && (target.level != this.level || this.distanceTo(target) > 40.0F)) target = null;
+        }
+        if (target != null) {
+            if (!chasing) {
+                chasing = true;
+                speak(SPOT, L_SPOT);
+                alertAll(target.getUUID());
+            }
+            if (seen != null) {
+                alert = 400;
+                alertTarget = target.getUUID();
+            }
+            chase(target);
+            return;
+        }
+
+        if (chasing) {
+            chasing = false;
+            speak(LOST, L_LOST);
+            this.getNavigation().stop();
+            patrolCd = 40;
+            return;
+        }
+
+        if (this.getNavigation().isDone() && patrolCd <= 0) {
+            int[] wp = WAYPOINTS[this.random.nextInt(WAYPOINTS.length)];
+            this.getNavigation().moveTo(homeX + wp[0] + 0.5D, Clinic.Y0 + 1.0D, homeZ + wp[1] + 0.5D, 0.8D);
+            patrolCd = 60 + this.random.nextInt(120);
+        }
+        if (sayCd <= 0 && this.random.nextInt(250) == 0 && !playersNear(14.0D).isEmpty()) {
+            speak(IDLE, L_IDLE);
+        }
+    }
+
+    private ServerPlayerEntity findVisiblePlayer() {
+        ServerPlayerEntity best = null;
+        double bd = Double.MAX_VALUE;
+        for (ServerPlayerEntity p : this.level.getEntitiesOfClass(ServerPlayerEntity.class,
+                this.getBoundingBox().inflate(16.0D))) {
+            if (p.isSpectator() || !p.isAlive()) continue;
+            double range = p.isShiftKeyDown() ? 5.0D : 14.0D;
+            double d = this.distanceTo(p);
+            if (d <= range && this.getSensing().canSee(p) && d < bd) {
+                bd = d;
+                best = p;
+            }
+        }
+        return best;
+    }
+
+    private java.util.List<ServerPlayerEntity> playersNear(double r) {
+        return this.level.getEntitiesOfClass(ServerPlayerEntity.class, this.getBoundingBox().inflate(r));
+    }
+
+    private void chase(ServerPlayerEntity t) {
+        this.getLookControl().setLookAt(t, 30.0F, 30.0F);
+        double dist = this.distanceTo(t);
+        if (this.tickCount % 5 == 0) this.getNavigation().moveTo(t, lead ? 1.35D : 1.25D);
+        if (dist < 2.3D && attackCd <= 0) {
+            attackCd = 20;
+            this.swing(Hand.MAIN_HAND);
+            t.hurt(DamageSource.mobAttack(this), lead ? 5.0F : 4.0F);
+            if (this.random.nextInt(4) == 0) speak(HIT, L_HIT);
+        } else if (this.tickCount % 120 == 0) {
+            speak(CHASE, L_CHASE);
+        }
+    }
+
+    private void speak(String[] normal, String[] leadLines) {
+        if (sayCd > 0) return;
+        String[] pool = lead ? leadLines : normal;
+        say(pool[this.random.nextInt(pool.length)]);
+    }
+
+    private void say(String text) {
+        String prefix = lead ? "\u00a76[Начальник охраны] \u00a7f" : "\u00a7c[Охрана] \u00a7f";
+        for (ServerPlayerEntity p : playersNear(24.0D)) {
+            p.sendMessage(new StringTextComponent(prefix + text), p.getUUID());
+        }
+        sayCd = 80;
+    }
+
+    @Override
+    public boolean hurt(DamageSource src, float amount) {
+        boolean r = super.hurt(src, amount);
+        if (r && mode == 2 && !this.level.isClientSide && src.getEntity() instanceof ServerPlayerEntity) {
+            ServerPlayerEntity p = (ServerPlayerEntity) src.getEntity();
+            alertAll(p.getUUID());
+            if (this.random.nextInt(3) == 0) speak(HURT, L_HURT);
+        }
+        return r;
+    }
+
+    @Override
+    public void die(DamageSource src) {
+        if (mode == 2 && !this.level.isClientSide) {
+            sayCd = 0;
+            speak(DEATH, L_DEATH);
+        }
+        super.die(src);
     }
 
     // ---------- Спасение ----------
@@ -219,6 +452,7 @@ public class MedicEntity extends CreatureEntity {
                 SoundEvents.LIGHTNING_BOLT_IMPACT, this.getSoundSource(), 0.5F, 0.6F);
         MedicTeam.say(p, "Вам введён транквилизатор. Спокойно...");
     }
+
     // ---------- Общее ----------
     private void goTo(ServerPlayerEntity p, double dist) {
         this.getLookControl().setLookAt(p, 30.0F, 30.0F);
@@ -255,6 +489,7 @@ public class MedicEntity extends CreatureEntity {
     protected void dropCustomDeathLoot(DamageSource src, int looting, boolean recentlyHit) {
         super.dropCustomDeathLoot(src, looting, recentlyHit);
         this.spawnAtLocation(new ItemStack(Items.EMERALD, 1 + this.random.nextInt(3)));
+        if (lead) this.spawnAtLocation(new ItemStack(MedicKey.ITEM));
     }
 
     @Override
@@ -272,6 +507,9 @@ public class MedicEntity extends CreatureEntity {
         super.addAdditionalSaveData(tag);
         tag.putInt("cp_mode", mode);
         tag.putBoolean("cp_healer", healer);
+        tag.putBoolean("cp_lead", lead);
+        tag.putInt("cp_home_x", homeX);
+        tag.putInt("cp_home_z", homeZ);
         if (targetId != null) tag.putUUID("cp_target", targetId);
     }
 
@@ -280,6 +518,9 @@ public class MedicEntity extends CreatureEntity {
         super.readAdditionalSaveData(tag);
         mode = tag.getInt("cp_mode");
         healer = tag.getBoolean("cp_healer");
+        lead = tag.getBoolean("cp_lead");
+        homeX = tag.getInt("cp_home_x");
+        homeZ = tag.getInt("cp_home_z");
         if (tag.hasUUID("cp_target")) targetId = tag.getUUID("cp_target");
     }
 }
