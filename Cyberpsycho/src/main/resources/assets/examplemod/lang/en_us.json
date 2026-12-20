@@ -2,5 +2,6 @@
   "item.examplemod.sandevistan": "Сандевистан",
   "item.examplemod.helper": "Имплант Помощник",
   "item.examplemod.medic_card": "Жетон Мед-Бригады",
+  "item.examplemod.medic_key": "Карточка доступа",
   "entity.examplemod.medic": "Мед-Бригада"
 }
