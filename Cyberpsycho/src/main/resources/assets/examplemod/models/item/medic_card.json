@@ -1,4 +1,4 @@
 {
   "parent": "item/generated",
-  "textures": { "layer0": "minecraft:item/name_tag" }
+  "textures": { "layer0": "examplemod:item/medic_card" }
 }
